@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>一鍵換算貨幣 (越南盾版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; -webkit-tap-highlight-color: transparent; }
+        .ios-btn { transition: all 0.2s; }
+        .ios-btn:active { transform: scale(0.96); opacity: 0.8; }
+        /* Hide number input arrows */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center p-4">
+
+    <div class="bg-white w-full max-w-md rounded-3xl shadow-xl overflow-hidden border border-gray-200">
+        <!-- Header -->
+        <div class="bg-blue-600 p-6 text-white text-center">
+            <h1 class="text-xl font-bold"><i class="fas fa-exchange-alt mr-2"></i>一鍵換算貨幣</h1>
+            <p class="text-blue-100 text-sm mt-1">即時匯率 (Base: VND)</p>
+        </div>
+
+        <!-- Mode Selection -->
+        <div class="p-4">
+            <div class="bg-gray-100 p-1 rounded-xl flex mb-6">
+                <button onclick="setMode('vnd_to_basket')" id="btn-vnd-basket" class="flex-1 py-2 text-sm font-medium rounded-lg shadow-sm bg-white text-gray-800 transition-all duration-200">
+                    越南盾 ➜ 一籃子
+                </button>
+                <button onclick="setMode('basket_to_vnd')" id="btn-basket-vnd" class="flex-1 py-2 text-sm font-medium rounded-lg text-gray-500 hover:text-gray-700 transition-all duration-200">
+                    一籃子 ➜ 越南盾
+                </button>
+            </div>
+
+            <!-- Input Section -->
+            <div class="space-y-4">
+                
+                <!-- Currency Selector (Only for Basket -> VND) -->
+                <div id="currency-selector-container" class="hidden">
+                    <label class="block text-xs font-bold text-gray-500 uppercase mb-1 ml-1">選擇持有貨幣</label>
+                    <select id="currency-select" class="w-full bg-gray-50 border border-gray-300 text-gray-900 text-lg rounded-xl focus:ring-blue-500 focus:border-blue-500 block p-3">
+                        <option value="TWD" selected>🇹🇼 新台幣 (TWD)</option>
+                        <option value="USD">🇺🇸 美金 (USD)</option>
+                        <option value="EUR">🇪🇺 歐元 (EUR)</option>
+                        <option value="JPY">🇯🇵 日圓 (JPY)</option>
+                        <option value="KRW">🇰🇷 韓元 (KRW)</option>
+                        <option value="CNY">🇨🇳 人民幣 (CNY)</option>
+                        <option value="HKD">🇭🇰 港幣 (HKD)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-500 uppercase mb-1 ml-1" id="input-label">輸入越南盾金額</label>
+                    <div class="relative">
+                        <input type="number" id="amount-input" placeholder="0" class="block w-full p-4 pl-4 text-gray-900 border border-gray-300 rounded-xl bg-gray-50 text-2xl font-bold focus:ring-blue-500 focus:border-blue-500 outline-none">
+                        <div class="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none text-gray-400 font-medium" id="input-unit">
+                            VND
+                        </div>
+                    </div>
+                </div>
+
+                <button onclick="calculate()" class="ios-btn w-full text-white bg-blue-600 hover:bg-blue-700 font-medium rounded-xl text-lg px-5 py-4 text-center shadow-md shadow-blue-200">
+                    開始換算
+                </button>
+            </div>
+        </div>
+
+        <!-- Results Area -->
+        <div id="result-area" class="bg-gray-50 p-6 border-t border-gray-200 hidden min-h-[200px]">
+            <h3 class="text-sm font-bold text-gray-500 uppercase mb-3">換算結果</h3>
+            <div id="result-list" class="space-y-3">
+                <!-- Results injected here -->
+            </div>
+            <div class="mt-4 text-center">
+                <p class="text-xs text-gray-400" id="last-updated">匯率來源: open.er-api.com</p>
+            </div>
+        </div>
+        
+        <!-- Loading State -->
+        <div id="loading" class="hidden p-8 text-center">
+            <div class="inline-block animate-spin rounded-full h-8 w-8 border-4 border-blue-500 border-t-transparent"></div>
+            <p class="mt-2 text-gray-500 text-sm">正在抓取最新匯率...</p>
+        </div>
+    </div>
+
+    <script>
+        // API URL (Base: VND)
+        const API_URL = "https://open.er-api.com/v6/latest/VND";
+        
+        // Configuration: Basket of currencies (Replaced GBP with TWD)
+        const BASKET = {
+            'TWD': { name: '新台幣', flag: '🇹🇼' },
+            'USD': { name: '美金', flag: '🇺🇸' },
+            'EUR': { name: '歐元', flag: '🇪🇺' },
+            'JPY': { name: '日圓', flag: '🇯🇵' },
+            'KRW': { name: '韓元', flag: '🇰🇷' },
+            'CNY': { name: '人民幣', flag: '🇨🇳' },
+            'HKD': { name: '港幣', flag: '🇭🇰' }
+        };
+
+        let currentMode = 'vnd_to_basket'; // or 'basket_to_vnd'
+        let cachedRates = null;
+
+        function setMode(mode) {
+            currentMode = mode;
+            const btnVnd = document.getElementById('btn-vnd-basket');
+            const btnBasket = document.getElementById('btn-basket-vnd');
+            const currencySelector = document.getElementById('currency-selector-container');
+            const inputLabel = document.getElementById('input-label');
+            const inputUnit = document.getElementById('input-unit');
+            const resultArea = document.getElementById('result-area');
+
+            // Reset UI
+            resultArea.classList.add('hidden');
+            document.getElementById('amount-input').value = '';
+
+            if (mode === 'vnd_to_basket') {
+                // Style Buttons
+                btnVnd.className = "flex-1 py-2 text-sm font-medium rounded-lg shadow-sm bg-white text-gray-800 transition-all duration-200";
+                btnBasket.className = "flex-1 py-2 text-sm font-medium rounded-lg text-gray-500 hover:text-gray-700 transition-all duration-200";
+                
+                // Toggle UI Elements
+                currencySelector.classList.add('hidden');
+                inputLabel.innerText = "輸入越南盾金額";
+                inputUnit.innerText = "VND";
+            } else {
+                // Style Buttons
+                btnBasket.className = "flex-1 py-2 text-sm font-medium rounded-lg shadow-sm bg-white text-gray-800 transition-all duration-200";
+                btnVnd.className = "flex-1 py-2 text-sm font-medium rounded-lg text-gray-500 hover:text-gray-700 transition-all duration-200";
+                
+                // Toggle UI Elements
+                currencySelector.classList.remove('hidden');
+                inputLabel.innerText = "輸入外幣金額";
+                updateInputUnit(); // Set unit based on dropdown
+            }
+        }
+
+        // Listener for currency dropdown change to update the input unit label
+        document.getElementById('currency-select').addEventListener('change', updateInputUnit);
+
+        function updateInputUnit() {
+            if (currentMode === 'basket_to_vnd') {
+                const currency = document.getElementById('currency-select').value;
+                document.getElementById('input-unit').innerText = currency;
+            }
+        }
+
+        async function fetchRates() {
+            try {
+                const response = await fetch(API_URL);
+                const data = await response.json();
+                cachedRates = data.rates;
+                return true;
+            } catch (error) {
+                alert("無法連接匯率伺服器，請檢查網路連線。");
+                return false;
+            }
+        }
+
+        async function calculate() {
+            const amount = parseFloat(document.getElementById('amount-input').value);
+            if (isNaN(amount) || amount <= 0) {
+                alert("請輸入有效的金額！");
+                return;
+            }
+
+            // Show Loading
+            document.getElementById('loading').classList.remove('hidden');
+            document.getElementById('result-area').classList.add('hidden');
+
+            // Fetch Rates if not cached (or could add logic to refresh if old)
+            if (!cachedRates) {
+                const success = await fetchRates();
+                if (!success) {
+                    document.getElementById('loading').classList.add('hidden');
+                    return;
+                }
+            }
+
+            const resultList = document.getElementById('result-list');
+            resultList.innerHTML = ''; // Clear previous results
+
+            if (currentMode === 'vnd_to_basket') {
+                // Logic: VND Amount * Rate (Since base is VND, Rate is 1 VND = X Foreign)
+                // e.g. 1 VND = 0.0012 TWD. 
+                
+                Object.keys(BASKET).forEach(code => {
+                    const rate = cachedRates[code];
+                    const converted = amount * rate;
+                    const formatted = formatCurrency(converted, code);
+                    
+                    const item = createResultItem(BASKET[code].flag, BASKET[code].name, formatted, code);
+                    resultList.appendChild(item);
+                });
+
+            } else {
+                // Logic: Basket Currency -> VND
+                // Since Base is VND, Rate is 1 VND = X Foreign.
+                // So Foreign Amount / Rate = VND Amount.
+                // e.g. Rate is 0.0012. Amount is 100 TWD. 100 / 0.0012 = VND.
+                
+                const selectedCode = document.getElementById('currency-select').value;
+                const rate = cachedRates[selectedCode];
+                const converted = amount / rate;
+                
+                const formatted = formatCurrency(converted, 'VND');
+                const item = createResultItem('🇻🇳', '越南盾', formatted, 'VND');
+                resultList.appendChild(item);
+                
+                // Add rate info
+                const rateInfo = document.createElement('div');
+                rateInfo.className = "text-center text-xs text-gray-400 mt-2";
+                rateInfo.innerText = `參考匯率: 1 ${selectedCode} ≈ ${(1/rate).toLocaleString('zh-TW', {maximumFractionDigits: 2})} VND`;
+                resultList.appendChild(rateInfo);
+            }
+
+            // Hide Loading, Show Results
+            document.getElementById('loading').classList.add('hidden');
+            document.getElementById('result-area').classList.remove('hidden');
+            
+            // Update timestamp
+            const now = new Date();
+            document.getElementById('last-updated').innerText = `更新時間: ${now.toLocaleTimeString()}`;
+        }
+
+        function formatCurrency(val, currency) {
+            // For VND, KRW, JPY usually no decimals needed if large, but let's standardise
+            let digits = 2;
+            if (currency === 'VND' || currency === 'KRW' || currency === 'JPY') {
+                digits = 0;
+            }
+            return val.toLocaleString('zh-TW', {
+                style: 'decimal',
+                minimumFractionDigits: digits,
+                maximumFractionDigits: digits
+            });
+        }
+
+        function createResultItem(flag, name, value, code) {
+            const div = document.createElement('div');
+            div.className = "flex justify-between items-center bg-white p-4 rounded-xl shadow-sm border border-gray-100";
+            div.innerHTML = `
+                <div class="flex items-center">
+                    <span class="text-2xl mr-3">${flag}</span>
+                    <div>
+                        <div class="font-bold text-gray-800">${code}</div>
+                        <div class="text-xs text-gray-500">${name}</div>
+                    </div>
+                </div>
+                <div class="text-right">
+                    <div class="font-bold text-lg text-blue-600">${value}</div>
+                </div>
+            `;
+            return div;
+        }
+    </script>
+</body>
+</html>
